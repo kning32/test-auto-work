@@ -1,0 +1,39 @@
+name: Open Work run PR
+on:
+  push:
+    branches: [main]
+    paths: ['work-input/**']
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a PR for this input snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="work-run/$GITHUB_RUN_ID"
+          title="[work-demo] $GITHUB_RUN_ID"
+          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main --state all --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Already created: $existing"
+            exit 0
+          fi
+          if [[ -z "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            git switch -c "$branch"
+            mkdir -p .work-runs
+            jq -n --arg run_id "$GITHUB_RUN_ID" --arg source_sha "$GITHUB_SHA" \
+              '{run_id: $run_id, source_sha: $source_sha}' > ".work-runs/$GITHUB_RUN_ID.json"
+            git add -- ".work-runs/$GITHUB_RUN_ID.json"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" \
+            --body "Source commit: $GITHUB_SHA. Read work-input/prompt.md and work-input/input.json at this commit. Close this tracking PR after reviewing the Work result."
